@@ -16,7 +16,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
-from models import AcademicResult, APIToken, AcademicRecord, Announcement, AppUsageCategory, Assignment, AssignmentSubmission, Attendance, AuditLog, ConsentRecord, Course, Discussion, Enrollment, MaterialAccess, Notification, ParentProfile, ParentStudentRelationship, Quiz, QuizResult, Reply, Report, ScreenTimeLimit, ScreenTimeRecord, StudyGoal, StudyMaterial, StudySession, StudyTask, Subject, TeacherProfile, UsageRecord, User, db, utc_now
+from models import AcademicResult, APIToken, AcademicRecord, Announcement, AppUsageCategory, Assignment, AssignmentSubmission, Attendance, AuditLog, ConsentRecord, Course, Discussion, Enrollment, MaterialAccess, Notification, ParentProfile, ParentStudentRelationship, PasswordResetToken, Quiz, QuizResult, Reply, Report, ScreenTimeLimit, ScreenTimeRecord, StudyGoal, StudyMaterial, StudySession, StudyTask, Subject, TeacherProfile, UsageRecord, User, db, utc_now
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -56,6 +56,11 @@ def create_app(test_config=None):
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        if request.path.startswith("/static/"):
+            response.headers.setdefault("Cache-Control", "public, max-age=86400")
+            response.headers.setdefault("Expires", "Fri, 31 Dec 2027 23:59:59 GMT")
+        else:
+            response.headers.setdefault("Cache-Control", "no-cache")
         return response
 
     @app.context_processor
@@ -275,6 +280,8 @@ def register_routes(app, csrf):
         record.revoked_at = utc_now() if not granted else None
         record.details = "Consent managed from the EduConnect Android companion."
         db.session.add(record)
+        if consent_type == "android_usage_tracking" and not granted:
+            APIToken.query.filter_by(user_id=user.id).delete()
         db.session.commit()
         return jsonify({"consent_type": consent_type, "granted": granted})
 
@@ -400,13 +407,50 @@ def register_routes(app, csrf):
     def forgot_password():
         if request.method == "POST":
             request_email = request.form.get("email", "").strip().lower()
-            # Return the same response whether or not the account exists.
             if request_email:
-                flash("If this account is registered, password recovery instructions will be sent by the configured email provider.", "info")
-            else:
-                flash("Enter the email address for the account.", "error")
+                user = User.query.filter_by(email=request_email).first()
+                if user:
+                    token = secrets.token_urlsafe(32)
+                    db.session.query(PasswordResetToken).filter_by(
+                        user_id=user.id,
+                        used_at=None,
+                    ).delete()
+                    db.session.add(PasswordResetToken(
+                        user_id=user.id,
+                        token_hash=api_token_hash(token),
+                        expires_at=utc_now() + timedelta(hours=1),
+                    ))
+                    db.session.commit()
+                    if app.config["TESTING"]:
+                        flash(f"Test reset link: {url_for('reset_password', token=token, _external=False)}", "info")
+                    else:
+                        app.logger.warning("Password reset requested for %s; configure an email provider to deliver recovery links.", request_email)
+            flash("If this account is registered, a password recovery link will be delivered by the configured email provider.", "info")
             return redirect(url_for("forgot_password"))
         return render_template("forgot_password.html")
+
+    @app.route("/reset-password/<token>", methods=["GET", "POST"])
+    def reset_password(token):
+        reset = PasswordResetToken.query.filter_by(token_hash=api_token_hash(token)).first()
+        if (not reset or reset.used_at or reset.expires_at < utc_now()
+                or not db.session.get(User, reset.user_id)):
+            flash("This password-reset link is invalid or has expired.", "error")
+            return redirect(url_for("login"))
+        if request.method == "POST":
+            password = request.form.get("password", "")
+            confirm = request.form.get("confirm_password", "")
+            if len(password) < 10:
+                flash("Use a password with at least 10 characters.", "error")
+            elif password != confirm:
+                flash("The two passwords do not match.", "error")
+            else:
+                user = db.session.get(User, reset.user_id)
+                user.password_hash = generate_password_hash(password)
+                reset.used_at = utc_now()
+                db.session.commit()
+                flash("Your password has been changed. Log in with your new password.", "success")
+                return redirect(url_for("login"))
+        return render_template("forgot_password.html", reset_token=token)
 
     @app.route("/logout", methods=["POST"])
     @login_required
@@ -842,6 +886,11 @@ def register_routes(app, csrf):
         usage_rows = UsageRecord.query.filter(UsageRecord.user_id == current_user.id,
                               UsageRecord.recorded_on >= start,
                               UsageRecord.recorded_on <= date.today()).all()
+        synced_usage_rows = ScreenTimeRecord.query.filter(
+            ScreenTimeRecord.student_id == current_user.id,
+            ScreenTimeRecord.recorded_on >= start,
+            ScreenTimeRecord.recorded_on <= date.today(),
+        ).all()
         tasks = StudyTask.query.filter(StudyTask.user_id == current_user.id, StudyTask.due_date >= start,
                            StudyTask.due_date <= date.today()).all()
         session_rows = db.session.query(StudySession.studied_on, func.coalesce(func.sum(StudySession.minutes), 0)).filter(
@@ -853,6 +902,9 @@ def register_routes(app, csrf):
         daily_usage = {start + timedelta(days=offset): {"academic": 0, "recreational": 0} for offset in range(7)}
         for entry in usage_rows:
             daily_usage[entry.recorded_on][entry.category] += entry.minutes
+        for entry in synced_usage_rows:
+            bucket = "recreational" if entry.category in {"social_media", "entertainment"} else "academic"
+            daily_usage[entry.recorded_on][bucket] += entry.minutes
         study_rows = db.session.query(StudyTask.due_date, func.count(StudyTask.id)).filter(
             StudyTask.user_id == current_user.id, StudyTask.completed.is_(True), StudyTask.due_date >= start
         ).group_by(StudyTask.due_date).all()

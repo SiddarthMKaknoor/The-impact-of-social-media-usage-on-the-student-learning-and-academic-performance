@@ -6,7 +6,7 @@ import tempfile
 from werkzeug.security import generate_password_hash
 
 from app import create_app
-from models import AcademicResult, Announcement, Assignment, AssignmentSubmission, Attendance, ConsentRecord, Course, Discussion, Enrollment, MaterialAccess, Notification, ParentStudentRelationship, Quiz, QuizResult, Report, ScreenTimeLimit, ScreenTimeRecord, StudyGoal, StudySession, StudyTask, StudyMaterial, Subject, TeacherProfile, UsageRecord, User, db
+from models import AcademicResult, Announcement, Assignment, AssignmentSubmission, Attendance, ConsentRecord, Course, Discussion, Enrollment, MaterialAccess, Notification, ParentStudentRelationship, PasswordResetToken, Quiz, QuizResult, Report, ScreenTimeLimit, ScreenTimeRecord, StudyGoal, StudySession, StudyTask, StudyMaterial, Subject, TeacherProfile, UsageRecord, User, db
 
 
 class EduConnectTestCase(unittest.TestCase):
@@ -111,7 +111,7 @@ class EduConnectTestCase(unittest.TestCase):
         response = self.client.get("/reports")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Social media usage", response.data)
-        self.assertIn(b"self-reported observations", response.data)
+        self.assertIn(b"voluntary self-check-ins", response.data)
 
     def test_pdf_upload_and_authorized_download(self):
         self.register_student()
@@ -454,6 +454,49 @@ class EduConnectTestCase(unittest.TestCase):
             self.assertEqual(Subject.query.one().code, "BIO")
             self.assertEqual(ScreenTimeLimit.query.one().daily_social_media_minutes, 180)
             self.assertIsNotNone(db.session.get(User, admin_id))
+
+    def test_password_reset_and_android_consent_revocation(self):
+        self.register_student()
+        recovery = self.client.post("/forgot-password", data={
+            "email": "student@example.test",
+        }, follow_redirects=True)
+        self.assertIn(b"If this account is registered", recovery.data)
+        recovery_text = recovery.data.decode("utf-8")
+        marker = "/reset-password/"
+        reset_start = recovery_text.find(marker)
+        self.assertNotEqual(reset_start, -1)
+        reset_token = recovery_text[reset_start + len(marker):].split("<", 1)[0]
+        with self.app.app_context():
+            reset = PasswordResetToken.query.one()
+            self.assertIsNone(reset.used_at)
+
+        reset_response = self.client.post(f"/reset-password/{reset_token}", data={
+            "password": "ReplacementPass123",
+            "confirm_password": "ReplacementPass123",
+        }, follow_redirects=True)
+        self.assertIn(b"password has been changed", reset_response.data)
+
+        self.client.post("/logout")
+        login = self.client.post("/api/auth/login", json={
+            "email": "student@example.test",
+            "password": "ReplacementPass123",
+        })
+        token = login.get_json()["token"]
+        headers = {"Authorization": f"Bearer {token}"}
+        self.client.post("/api/consent", headers=headers, json={
+            "consent_type": "android_usage_tracking",
+            "granted": True,
+        })
+        revoked = self.client.post("/api/consent", headers=headers, json={
+            "consent_type": "android_usage_tracking",
+            "granted": False,
+        })
+        self.assertEqual(revoked.status_code, 200)
+        with self.app.app_context():
+            self.assertEqual(ConsentRecord.query.filter_by(
+                consent_type="android_usage_tracking",
+                granted=False,
+            ).count(), 1)
 
 
 if __name__ == "__main__":

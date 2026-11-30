@@ -2,6 +2,8 @@ package org.educonnect.companion
 
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.app.AppOpsManager
+import android.os.Process
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.squareup.moshi.JsonClass
@@ -31,6 +33,13 @@ class SyncWorker(appContext: Context, params: WorkerParameters) :
     override suspend fun doWork(): Result {
         val prefs = applicationContext.getSharedPreferences("educonnect", Context.MODE_PRIVATE)
         if (prefs.getBoolean("tracking_paused", false)) return Result.success()
+        val appOps = applicationContext.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        val usageMode = appOps.checkOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            applicationContext.packageName
+        )
+        if (usageMode != AppOpsManager.MODE_ALLOWED) return Result.success()
         val baseUrl = prefs.getString("base_url", "") ?: ""
         val token = prefs.getString("api_token", "") ?: ""
         if (baseUrl.isBlank() || token.isBlank() || !baseUrl.startsWith("https://")) {
