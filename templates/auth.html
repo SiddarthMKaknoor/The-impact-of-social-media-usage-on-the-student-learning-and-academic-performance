@@ -1,36 +1,55 @@
 {% extends 'base.html' %}
-{% block title %}{{ 'Create your account' if mode == 'register' else 'Welcome back' }}{% endblock %}
+{% block title %}{{ 'Create your ' ~ account_type ~ ' account' if mode == 'register' else 'Welcome back' }}{% endblock %}
 {% block content %}
 <section class="auth-layout page-wrap">
   <div class="auth-story"><p class="eyebrow"><span class="eyebrow-dot"></span> Your learning space</p><h1>{{ 'A place to learn' if mode == 'register' else 'Good to have' }}<br><em>{{ 'together.' if mode == 'register' else 'you back.' }}</em></h1><p>Resources, conversations and small habits that help your learning feel more connected.</p><div class="auth-quote"><span>“</span><p>Make space for the things that move your learning forward.</p></div></div>
-  <div class="auth-panel"><div class="auth-panel-heading"><span class="auth-icon"><i class="fa-solid {{ 'fa-user-plus' if mode == 'register' else 'fa-arrow-right-to-bracket' }}"></i></span><div><p class="eyebrow">{{ 'GET STARTED' if mode == 'register' else 'MEMBER ACCESS' }}</p><h2>{{ 'Create an account' if mode == 'register' else 'Log in to EduConnect' }}</h2></div></div>
-    <form method="post" class="form-stack"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <input type="hidden" name="account_type" value="{{ account_type }}">
+  <div class="auth-panel">
+    {% if mode == 'register' %}
+      <nav class="role-tabs" aria-label="Choose account type">
+        {% for role, label in [('student', 'Student'), ('teacher', 'Teacher'), ('parent', 'Parent')] %}
+          <a class="{{ 'is-active' if account_type == role else '' }}" href="{{ url_for('register', role=role) }}" {% if account_type == role %}aria-current="page"{% endif %}>{{ label }}</a>
+        {% endfor %}
+      </nav>
+    {% endif %}
+    <div class="auth-panel-heading"><span class="auth-icon"><i class="fa-solid {{ 'fa-user-plus' if mode == 'register' else 'fa-arrow-right-to-bracket' }}"></i></span><div><p class="eyebrow">{{ account_type|upper ~ ' REGISTRATION' if mode == 'register' else 'MEMBER ACCESS' }}</p><h2>{{ 'Create ' ~ account_type|title ~ ' Account' if mode == 'register' else 'Log in to EduConnect' }}</h2></div></div>
+    <form method="post" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       {% if mode == 'register' %}
-        <label>Full name<input name="name" autocomplete="name" maxlength="100" required placeholder="Your name"></label>
-        <label>Email address<input name="email" type="email" autocomplete="email" maxlength="160" required placeholder="you@college.edu"></label>
+        <input type="hidden" name="account_type" value="{{ account_type }}">
+        <label>Full name<input name="name" autocomplete="name" maxlength="100" required value="{{ form_data.get('name', '') }}" placeholder="Your full name"></label>
         {% if account_type == 'student' %}
-          <div class="form-row"><label>Student ID<input name="student_id" maxlength="40" required placeholder="e.g. STU-1042"></label><label>Semester<input name="semester" maxlength="30" required placeholder="e.g. 4th"></label></div>
-          <label>Department<input name="department" maxlength="100" required placeholder="e.g. Life Sciences"></label>
-          <label>Institution<input name="institution" maxlength="160" placeholder="College or institution"></label>
+          <label>Student ID<input name="student_id" maxlength="40" required value="{{ form_data.get('student_id', '') }}" placeholder="e.g. STU-1042"></label>
         {% elif account_type == 'teacher' %}
-          <label>Institution<input name="institution" maxlength="160" required placeholder="College or institution"></label>
-          <div class="form-row"><label>Teacher ID<input name="teacher_id" maxlength="40" required placeholder="Teacher identifier"></label><label>Department<input name="department" maxlength="100" required placeholder="Department"></label></div>
-          <label>Subjects handled<input name="subjects" maxlength="300" placeholder="Mathematics, Physics"></label>
+          <label>Teacher ID<input name="teacher_id" maxlength="40" required value="{{ form_data.get('teacher_id', '') }}" placeholder="Your teacher ID"></label>
         {% else %}
-          <label>Contact information<input name="contact" maxlength="40" placeholder="Phone number"></label>
+          <label>Parent ID<input name="parent_id" maxlength="40" required value="{{ form_data.get('parent_id', '') }}" placeholder="Your parent ID"></label>
         {% endif %}
+        <label>Email address<input name="email" type="email" autocomplete="email" maxlength="160" required value="{{ form_data.get('email', '') }}" placeholder="you@college.edu"></label>
+        {% if account_type == 'student' %}
+          <div class="form-row"><label>Class / Semester<input name="semester" maxlength="30" required value="{{ form_data.get('semester', '') }}" placeholder="e.g. 4th"></label><label>Department<input name="department" maxlength="100" required value="{{ form_data.get('department', '') }}" placeholder="Department"></label></div>
+          <label>Institution / College<input name="institution" maxlength="160" required value="{{ form_data.get('institution', '') }}" placeholder="College or institution"></label>
+          <label>Phone number <span class="optional">OPTIONAL</span><input name="contact" type="tel" maxlength="40" value="{{ form_data.get('contact', '') }}" autocomplete="tel" placeholder="Phone number"></label>
+        {% elif account_type == 'teacher' %}
+          <label>Department<input name="department" maxlength="100" required value="{{ form_data.get('department', '') }}" placeholder="Department"></label>
+          <label>Institution / College<input name="institution" maxlength="160" required value="{{ form_data.get('institution', '') }}" placeholder="College or institution"></label>
+          <label>Subject specialization<input name="subjects" maxlength="300" required value="{{ form_data.get('subjects', '') }}" placeholder="e.g. Biology"></label>
+          <label>Phone number <span class="optional">OPTIONAL</span><input name="contact" type="tel" maxlength="40" value="{{ form_data.get('contact', '') }}" autocomplete="tel" placeholder="Phone number"></label>
+        {% else %}
+          <label>Phone number<input name="contact" type="tel" maxlength="40" required value="{{ form_data.get('contact', '') }}" autocomplete="tel" placeholder="Phone number"></label>
+          <label>Child's Student ID<input name="child_student_id" maxlength="40" required value="{{ form_data.get('child_student_id', '') }}" placeholder="Linked student's ID"></label>
+          <label>Relationship to student<select name="relationship_type" required><option value="">Choose relationship</option>{% for relationship in ['Mother', 'Father', 'Guardian', 'Other'] %}<option value="{{ relationship }}" {{ 'selected' if form_data.get('relationship_type') == relationship else '' }}>{{ relationship }}</option>{% endfor %}</select></label>
+        {% endif %}
+        <label>Password<input name="password" type="password" autocomplete="new-password" minlength="10" required placeholder="At least 10 characters"></label>
+        <label>Confirm password<input name="confirm_password" type="password" autocomplete="new-password" minlength="10" required placeholder="Re-enter your password"></label>
+        <button class="button button-primary button-full" type="submit">Create {{ account_type|title }} Account <i class="fa-solid fa-arrow-right"></i></button>
       {% else %}
         <label>Email address<input name="email" type="email" autocomplete="username" required placeholder="you@college.edu"></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" required placeholder="Your password"></label>
+        <button class="button button-primary button-full" type="submit">Log in <i class="fa-solid fa-arrow-right"></i></button>
       {% endif %}
-      <label>Password<input name="password" type="password" autocomplete="{{ 'new-password' if mode == 'register' else 'current-password' }}" minlength="{{ 10 if mode == 'register' else 1 }}" required placeholder="{{ 'At least 10 characters' if mode == 'register' else 'Your password' }}"></label>
-      <button class="button button-primary button-full" type="submit">{{ 'Create student account' if mode == 'register' else 'Log in' }} <i class="fa-solid fa-arrow-right"></i></button>
     </form>
     {% if mode == 'login' %}<p class="auth-switch"><a href="{{ url_for('forgot_password') }}">Forgot your password?</a></p>{% endif %}
     <p class="auth-switch">{{ 'Already registered?' if mode == 'register' else 'New to EduConnect?' }} <a href="{{ url_for('login' if mode == 'register' else 'register') }}">{{ 'Log in' if mode == 'register' else 'Create an account' }}</a></p>
-    {% if mode == 'register' %}
-      <p class="auth-switch">Register as <a href="{{ url_for('register', role='student') }}">Student</a> · <a href="{{ url_for('register', role='teacher') }}">Teacher</a> · <a href="{{ url_for('register', role='parent') }}">Parent</a></p>
-    {% endif %}
   </div>
 </section>
 {% endblock %}

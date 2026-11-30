@@ -18,6 +18,8 @@ class User(UserMixin, db.Model):
     student_id = db.Column(db.String(40), unique=True)
     department = db.Column(db.String(100))
     semester = db.Column(db.String(30))
+    institution = db.Column(db.String(160))
+    phone = db.Column(db.String(40))
     role = db.Column(db.String(20), nullable=False, default="student")
     password_hash = db.Column(db.String(255), nullable=False)
     active = db.Column(db.Boolean, nullable=False, default=True)
@@ -38,6 +40,7 @@ class TeacherProfile(db.Model):
     teacher_id = db.Column(db.String(40), nullable=False, default="")
     department = db.Column(db.String(100), nullable=False, default="")
     subjects_handled = db.Column(db.Text, nullable=False, default="")
+    phone = db.Column(db.String(40))
     verified = db.Column(db.Boolean, nullable=False, default=False)
     verified_at = db.Column(db.DateTime)
     user = db.relationship("User", foreign_keys=[user_id])
@@ -47,6 +50,7 @@ class ParentProfile(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey("user.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
     contact = db.Column(db.String(40), nullable=False, default="")
+    parent_id = db.Column(db.String(40), unique=True)
     user = db.relationship("User", foreign_keys=[user_id])
 
 
@@ -55,6 +59,7 @@ class ParentStudentRelationship(db.Model):
     parent_id = db.Column(db.Integer, db.ForeignKey("user.id", ondelete="CASCADE"), nullable=False, index=True)
     student_id = db.Column(db.Integer, db.ForeignKey("user.id", ondelete="CASCADE"), nullable=False, index=True)
     status = db.Column(db.String(20), nullable=False, default="pending")
+    relationship_type = db.Column(db.String(40), nullable=False, default="")
     invite_token = db.Column(db.String(64), unique=True)
     created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
     approved_at = db.Column(db.DateTime)

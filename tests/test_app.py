@@ -6,7 +6,7 @@ import tempfile
 from werkzeug.security import generate_password_hash
 
 from app import create_app
-from models import AcademicResult, Announcement, Assignment, AssignmentSubmission, Attendance, ConsentRecord, Course, Discussion, Enrollment, MaterialAccess, Notification, ParentStudentRelationship, PasswordResetToken, Quiz, QuizResult, Report, ScreenTimeLimit, ScreenTimeRecord, StudyGoal, StudySession, StudyTask, StudyMaterial, Subject, TeacherProfile, UsageRecord, User, db
+from models import AcademicResult, Announcement, Assignment, AssignmentSubmission, Attendance, ConsentRecord, Course, Discussion, Enrollment, MaterialAccess, Notification, ParentProfile, ParentStudentRelationship, PasswordResetToken, Quiz, QuizResult, Report, ScreenTimeLimit, ScreenTimeRecord, StudyGoal, StudySession, StudyTask, StudyMaterial, Subject, TeacherProfile, UsageRecord, User, db
 
 
 class EduConnectTestCase(unittest.TestCase):
@@ -37,7 +37,9 @@ class EduConnectTestCase(unittest.TestCase):
             "student_id": student_id,
             "department": "Science",
             "semester": "2",
+            "institution": "Demo College",
             "password": "StudentPass123",
+            "confirm_password": "StudentPass123",
         }, follow_redirects=True)
 
     def add_user(self, email, role):
@@ -208,12 +210,15 @@ class EduConnectTestCase(unittest.TestCase):
             "department": "Science",
             "subjects": "Biology",
             "password": "TeacherPass123",
+            "confirm_password": "TeacherPass123",
         }, follow_redirects=True)
         self.assertEqual(response.status_code, 200)
         with self.app.app_context():
             user = User.query.filter_by(email="new-teacher@example.test").one()
+            self.assertEqual(user.role, "teacher")
             profile = TeacherProfile.query.filter_by(user_id=user.id).one()
             self.assertFalse(profile.verified)
+            self.assertEqual(profile.teacher_id, "T-101")
         login = self.client.post("/login", data={
             "email": "new-teacher@example.test", "password": "TeacherPass123"
         }, follow_redirects=True)
@@ -284,17 +289,26 @@ class EduConnectTestCase(unittest.TestCase):
             student = User.query.filter_by(email="student@example.test").one()
             student_id = student.id
         self.client.post("/logout")
-        self.client.post("/register", data={
+        registration = self.client.post("/register", data={
             "account_type": "parent",
             "name": "Parent User",
+            "parent_id": "P-100",
             "email": "parent@example.test",
             "contact": "555-0100",
+            "child_student_id": "S-100",
+            "relationship_type": "Mother",
             "password": "ParentPass123",
+            "confirm_password": "ParentPass123",
         })
-        self.client.post("/parent", data={"student_id": "S-100"})
+        self.assertEqual(registration.status_code, 302)
         with self.app.app_context():
             relationship = ParentStudentRelationship.query.one()
             relationship_id = relationship.id
+            parent = User.query.filter_by(email="parent@example.test").one()
+            self.assertEqual(parent.role, "parent")
+            profile = ParentProfile.query.filter_by(user_id=parent.id).one()
+            self.assertEqual(profile.parent_id, "P-100")
+            self.assertEqual(relationship.relationship_type, "Mother")
             self.assertEqual(relationship.status, "pending")
         self.client.post("/logout")
         self.client.post("/login", data={
@@ -305,6 +319,43 @@ class EduConnectTestCase(unittest.TestCase):
             relationship = db.session.get(ParentStudentRelationship, relationship_id)
             self.assertEqual(relationship.status, "approved")
             self.assertEqual(student_id, relationship.student_id)
+
+    def test_registration_role_tabs_show_distinct_forms_and_buttons(self):
+        expected = {
+            "student": (b"Create Student Account", b"Class / Semester", b"Student ID"),
+            "teacher": (b"Create Teacher Account", b"Subject specialization", b"Teacher ID"),
+            "parent": (b"Create Parent Account", b"Relationship to student", b"Parent ID"),
+        }
+        for role, markers in expected.items():
+            response = self.client.get(f"/register?role={role}")
+            self.assertEqual(response.status_code, 200)
+            for marker in markers:
+                self.assertIn(marker, response.data)
+            other_buttons = {
+                b"student": b"Create Student Account",
+                b"teacher": b"Create Teacher Account",
+                b"parent": b"Create Parent Account",
+            }
+            for other_role, button in other_buttons.items():
+                if other_role != role.encode():
+                    self.assertNotIn(button, response.data)
+
+    def test_registration_rejects_mismatched_password_confirmation(self):
+        response = self.client.post("/register?role=teacher", data={
+            "account_type": "teacher",
+            "name": "New Teacher",
+            "teacher_id": "T-201",
+            "email": "teacher@example.test",
+            "department": "Science",
+            "institution": "Demo College",
+            "subjects": "Biology",
+            "password": "TeacherPass123",
+            "confirm_password": "DifferentPass123",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Create Teacher Account", response.data)
+        with self.app.app_context():
+            self.assertIsNone(User.query.filter_by(email="teacher@example.test").first())
 
     def test_teacher_assignment_submission_quiz_and_marks(self):
         student_id = self.add_user("student@example.test", "student")

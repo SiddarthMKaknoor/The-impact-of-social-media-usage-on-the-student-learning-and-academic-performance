@@ -50,6 +50,10 @@ main { min-height: calc(100vh - 150px); }
 .button-large { min-height: 50px; padding-inline: 20px; }
 .button-small { min-height: 34px; padding-inline: 11px; font-size: 12px; }
 .button-full { width: 100%; }
+.role-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-bottom: 22px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: #f8fafc; }
+.role-tabs a { padding: 9px 8px; border-radius: 5px; color: var(--muted); font-size: 13px; font-weight: 700; text-align: center; }
+.role-tabs a:hover, .role-tabs a:focus-visible { color: var(--blue); background: white; }
+.role-tabs a.is-active { color: var(--blue-dark); background: white; box-shadow: 0 1px 4px rgba(34, 55, 85, .12); }
 .account-chip { display: flex; align-items: center; gap: 9px; margin-left: auto; }
 .account-chip form { display: flex; }
 .notification-link { position: relative; }

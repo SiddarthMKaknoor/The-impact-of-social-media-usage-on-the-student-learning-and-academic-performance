@@ -39,7 +39,9 @@ The demo seed command creates these accounts with password `DemoPass123!`:
 | Teacher | `teacher@educonnect.test` |
 | Admin | `admin@educonnect.test` |
 
-Public registration intentionally creates student accounts only. Teacher and administrator accounts should be created or promoted by an administrator. The sample credentials are for local demonstration only.
+Public registration provides separate student, teacher, and parent forms at `/register?role=student`, `/register?role=teacher`, and `/register?role=parent`. Each role has its own required fields, password confirmation, and database profile. Teacher accounts require administrator verification before login. Parent registration creates a pending link to the supplied student ID; the student must approve it before the parent can access the child's information. Administrator accounts should be created or promoted by an administrator. The sample credentials are for local demonstration only.
+
+On startup, the application creates missing tables and adds the registration profile fields needed by existing databases without deleting existing records.
 
 To use a different database or secret key, set `DATABASE_URL` and `EDUCONNECT_SECRET_KEY` in the environment before starting the server. Replace the development key and use a production WSGI server before deploying publicly. Uploaded PDFs are limited to 8 MB and stored outside the static web directory.
 

@@ -10,6 +10,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from flask_login import LoginManager, current_user, login_required, login_user, logout_user
 from flask_wtf.csrf import CSRFProtect
 from sqlalchemy import func
+from sqlalchemy import inspect as sqlalchemy_inspect, text
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 from reportlab.lib.pagesizes import A4
@@ -79,6 +80,23 @@ def create_app(test_config=None):
 
     with app.app_context():
         db.create_all()
+        existing_columns = {
+            "user": {"institution": "VARCHAR(160)", "phone": "VARCHAR(40)"},
+            "teacher_profile": {"phone": "VARCHAR(40)"},
+            "parent_profile": {"parent_id": "VARCHAR(40)"},
+            "parent_student_relationship": {"relationship_type": "VARCHAR(40) NOT NULL DEFAULT ''"},
+        }
+        inspector = sqlalchemy_inspect(db.engine)
+        for table_name, columns in existing_columns.items():
+            if not inspector.has_table(table_name):
+                continue
+            present = {column["name"] for column in inspector.get_columns(table_name)}
+            for column_name, column_type in columns.items():
+                if column_name not in present:
+                    db.session.execute(text(
+                        f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_type}"
+                    ))
+        db.session.commit()
 
     register_routes(app, csrf)
 
@@ -164,59 +182,97 @@ def register_routes(app, csrf):
     def register():
         if current_user.is_authenticated:
             return redirect(url_for("dashboard"))
+        account_type = request.args.get("role", "student")
+        form_data = {}
         if request.method == "POST":
-            account_type = request.form.get("account_type", "student")
+            account_type = request.form.get("account_type", "student").strip().lower()
+            form_data = request.form
             name = request.form.get("name", "").strip()
             email = request.form.get("email", "").strip().lower()
             student_id = request.form.get("student_id", "").strip()
             department = request.form.get("department", "").strip()
             semester = request.form.get("semester", "").strip()
             password = request.form.get("password", "")
+            confirm_password = request.form.get("confirm_password", "")
             institution = request.form.get("institution", "").strip()
             teacher_id = request.form.get("teacher_id", "").strip()
             subjects = request.form.get("subjects", "").strip()
             contact = request.form.get("contact", "").strip()
+            parent_id = request.form.get("parent_id", "").strip()
+            child_student_id = request.form.get("child_student_id", "").strip()
+            relationship_type = request.form.get("relationship_type", "").strip()
+            child = None
             if account_type not in {"student", "teacher", "parent"}:
                 flash("Choose a valid account type.", "error")
             elif not all((name, email, password)):
                 flash("Complete the required account fields.", "error")
-            elif account_type == "student" and not all((student_id, department, semester)):
+            elif account_type == "student" and not all((student_id, department, semester, institution)):
                 flash("Complete every student registration field.", "error")
-            elif account_type == "teacher" and not all((institution, teacher_id, department)):
+            elif account_type == "teacher" and not all((institution, teacher_id, department, subjects)):
                 flash("Complete every teacher verification field.", "error")
+            elif account_type == "parent" and not all((parent_id, child_student_id, relationship_type, contact)):
+                flash("Complete the parent ID, linked student's ID, and relationship fields.", "error")
             elif len(password) < 10:
                 flash("Use a password with at least 10 characters.", "error")
-            elif User.query.filter_by(email=email).first() or (account_type == "student" and User.query.filter_by(student_id=student_id).first()):
-                flash("That email or student ID is already registered.", "error")
+            elif password != confirm_password:
+                flash("The password and confirmation do not match.", "error")
+            elif User.query.filter_by(email=email).first():
+                flash("That email is already registered.", "error")
+            elif account_type == "student" and User.query.filter_by(student_id=student_id).first():
+                flash("That student ID is already registered.", "error")
+            elif account_type == "teacher" and TeacherProfile.query.filter_by(teacher_id=teacher_id).first():
+                flash("That teacher ID is already registered.", "error")
+            elif account_type == "parent" and ParentProfile.query.filter_by(parent_id=parent_id).first():
+                flash("That parent ID is already registered.", "error")
+            elif account_type == "parent" and relationship_type not in {"Mother", "Father", "Guardian", "Other"}:
+                flash("Choose a valid relationship to the student.", "error")
             else:
+                if account_type == "parent":
+                    child = User.query.filter_by(student_id=child_student_id, role="student").first()
+                    if not child:
+                        flash("No student account matches that Student ID.", "error")
+                        return render_template("auth.html", mode="register",
+                                               account_type=account_type, form_data=form_data)
                 user = User(name=name, email=email,
                             student_id=student_id if account_type == "student" else None,
                             department=department if account_type in {"student", "teacher"} else None,
                             semester=semester if account_type == "student" else None,
+                            institution=institution or None,
+                            phone=contact or None,
                             role=account_type, password_hash=generate_password_hash(password))
                 db.session.add(user)
                 db.session.flush()
                 if account_type == "teacher":
                     db.session.add(TeacherProfile(user_id=user.id, institution=institution,
                                                   teacher_id=teacher_id, department=department,
-                                                  subjects_handled=subjects, verified=False))
+                                                  subjects_handled=subjects, phone=contact or None,
+                                                  verified=False))
                 elif account_type == "parent":
-                    db.session.add(ParentProfile(user_id=user.id, contact=contact))
+                    db.session.add(ParentProfile(user_id=user.id, contact=contact,
+                                                 parent_id=parent_id))
+                    db.session.add(ParentStudentRelationship(
+                        parent_id=user.id,
+                        student_id=child.id,
+                        status="pending",
+                        invite_token=secrets.token_urlsafe(32),
+                        relationship_type=relationship_type,
+                    ))
                 db.session.commit()
                 if account_type == "teacher":
                     flash("Teacher account created. It will work after administrator verification.", "success")
+                    return redirect(url_for("login", role="teacher"))
                 elif account_type == "parent":
                     login_user(user)
-                    flash("Your parent account is ready. Link a child to continue.", "success")
+                    flash("Your parent account is ready. The child-link request is waiting for student approval.", "success")
                     return redirect(url_for("parent_dashboard"))
                 else:
                     login_user(user)
                     flash("Your account is ready. Welcome to EduConnect.", "success")
                 return redirect(url_for("dashboard"))
-        account_type = request.args.get("role", "student")
         if account_type not in {"student", "teacher", "parent"}:
             account_type = "student"
-        return render_template("auth.html", mode="register", account_type=account_type)
+        return render_template("auth.html", mode="register", account_type=account_type,
+                               form_data=form_data)
 
     @app.route("/login", methods=["GET", "POST"])
     def login():
