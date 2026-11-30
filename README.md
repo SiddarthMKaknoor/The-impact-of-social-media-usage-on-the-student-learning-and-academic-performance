@@ -1,8 +1,8 @@
 # EduConnect
 
-EduConnect is a small Flask and SQLite learning-community application for exploring how students use social platforms alongside their studies. It includes course groups, PDF resources, academic discussions, study planning, voluntary usage reflections, and private activity reports.
+EduConnect is a Flask learning and academic-performance application with separate student, teacher and parent registration, course groups, academic results, attendance, PDF resources, discussions, study planning, consent-managed Android usage reports and downloadable progress reports.
 
-Usage and academic information are user-entered. The application does not connect to social accounts, read messages, monitor device activity, or infer that social media causes a change in grades.
+Automatic app-usage summaries are collected only by the optional Android companion after the student grants Android Usage Access and EduConnect consent. The website itself cannot read device usage. Manual usage check-ins remain optional. The system does not collect messages, passwords, browsing contents or notification contents, and does not infer that screen time causes a change in grades.
 
 ## Project layout
 
@@ -66,14 +66,16 @@ The tests use an in-memory SQLite database and do not touch the local demonstrat
 
 ## Android companion API
 
-The backend exposes consent-managed Android usage synchronization. The app must not send private messages, browsing content or passwords.
+The backend exposes consent-managed Android usage synchronization, status and scoped reports. The app must not send private messages, browsing content or passwords.
 
 1. `POST /api/auth/login` with `{ "email": "...", "password": "..." }`; use the returned Bearer token.
 2. `POST /api/consent` with `{"consent_type":"android_usage_tracking","granted":true}`.
-3. `POST /api/screen-time/sync` with a list of daily package summaries:
+3. `POST /api/screen-time/sync` with actual daily package summaries and a stable app-generated device ID:
 
 ```json
 {
+  "device_id": "app-generated-uuid",
+  "device_name": "Android phone",
   "usage": [
     {
       "recorded_on": "2026-11-29",
@@ -86,6 +88,10 @@ The backend exposes consent-managed Android usage synchronization. The app must 
 }
 ```
 
-Allowed categories are `educational`, `productivity`, `social_media`, `entertainment`, and `other`. API tokens are stored only as SHA-256 hashes, sync is denied without explicit consent, and synchronization activity is audit logged.
+Allowed categories are `educational`, `productivity`, `social_media`, `gaming`, `entertainment`, and `other`. Sync requests contain at most 500 records; the companion batches larger histories. Repeated daily records are upserted by student, date and package. API tokens are stored only as SHA-256 hashes, sync is denied without explicit consent, device sync status is recorded, and synchronization activity is audit logged.
 
-Automatic tracking requires a separately built Kotlin Android app using `UsageStatsManager`, the Usage Access permission, periodic `WorkManager` sync, and HTTPS in deployment. Revoking tracking consent or removing the device token must stop synchronization. The Android app must be tested on a real device before production tracking is claimed to work.
+`GET /api/screen-time/status` returns the authenticated student's latest device sync and usage summary. `GET /api/screen-time/report?student_id=<id>` requires a valid API token and allows only the student or a parent/teacher with an approved relationship, the corresponding consent and (for teachers) an assigned course.
+
+The Android companion uses `UsageStatsManager` with a user-granted Usage Access permission. It queries daily intervals for a rolling 30-day window, sends aggregate foreground minutes, and uses WorkManager with network and battery constraints. Sync is periodic (approximately every six hours), not real-time. WorkManager persists its schedule across device restarts; a later sync re-queries the 30-day window to cover offline periods. Usage values shown in EduConnect come from backend records only; no sample values are fabricated.
+
+See [android/README.md](./android/README.md) for installation, permissions and device validation. The app has not been validated on a physical Android device in this development environment. A device test and HTTPS deployment are required before claiming production tracking works.

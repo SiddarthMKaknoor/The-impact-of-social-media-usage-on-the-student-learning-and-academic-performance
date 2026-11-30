@@ -1,0 +1,56 @@
+{% extends 'base.html' %}
+{% block title %}{{ student.name }} · Usage report{% endblock %}
+{% block head %}<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>{% endblock %}
+{% block content %}
+<section class="page-wrap content-page">
+  <a class="back-link" href="{{ url_for('teacher_dashboard') }}"><i class="fa-solid fa-arrow-left"></i> Back to teaching space</a>
+  <div class="page-heading"><div><p class="eyebrow">AUTHORIZED STUDENT REPORT</p><h1>{{ student.name }}<em>.</em></h1><p>{{ student.student_id or 'Student' }} · {{ student.department or 'Department not provided' }} · {{ student.semester or 'Semester not provided' }}</p></div></div>
+  <section class="panel screen-time-panel">
+    <div class="panel-heading"><div><p class="eyebrow">SYNCHRONIZED DEVICE DATA</p><h2>Application usage</h2></div></div>
+    <p class="tracking-status">{{ screen_summary.tracking_status }}{% if screen_summary.last_sync_at %} · Last synced {{ screen_summary.last_sync_at.strftime('%b %d, %Y %H:%M') }}{% endif %}</p>
+    {% if screen_summary.has_data %}
+      <div class="screen-time-metrics">
+        <article><small>TODAY</small><strong>{{ screen_summary.today_total }} min</strong></article>
+        <article><small>YESTERDAY</small><strong>{{ screen_summary.yesterday_total }} min</strong></article>
+        <article><small>7-DAY DAILY AVG.</small><strong>{{ screen_summary.weekly_average }} min</strong><span>{{ screen_summary.weekly_days_observed }} days with data</span></article>
+        <article><small>THIS MONTH AVG.</small><strong>{{ screen_summary.monthly_average }} min</strong><span>{{ screen_summary.monthly_days_observed }} days with data</span></article>
+      </div>
+      <div class="screen-time-categories">{% for category, minutes in screen_summary.today_categories.items() %}<span>{{ category|replace('_', ' ')|title }} <strong>{{ minutes }} min</strong></span>{% endfor %}</div>
+      <div class="report-chart-grid" style="margin-top:18px">
+        <section class="panel chart-panel"><div class="panel-heading"><div><p class="eyebrow">APP USAGE BY CATEGORY</p><h2>Last seven days</h2></div></div><div class="chart-wrap"><canvas id="teacherUsageChart" aria-label="Synchronized app usage by category"></canvas></div></section>
+        <section class="panel"><div class="panel-heading"><div><p class="eyebrow">APP-WISE HISTORY</p><h2>Last 30 days</h2></div></div>
+          <div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Application</th><th>Category</th><th>Minutes</th></tr></thead><tbody>
+            {% for item in screen_summary.top_apps %}<tr><td>{{ item.app_name }}</td><td>{{ item.category|replace('_', ' ')|title }}</td><td>{{ item.minutes }}</td></tr>{% else %}<tr><td colspan="3">No app usage in this period.</td></tr>{% endfor %}
+          </tbody></table></div>
+        </section>
+      </div>
+    {% else %}
+      <p class="empty-state">No device usage has synchronized. The page shows no sample or inferred usage data.</p>
+    {% endif %}
+  </section>
+  <section class="panel"><div class="panel-heading"><div><p class="eyebrow">PUBLISHED RECORDS</p><h2>Academic results</h2></div></div>
+    {% for result in academic_results %}<article class="course-row"><div><h3>{{ result.subject.name }}</h3><p>{{ result.term }} · {{ result.total_marks|round(1) }}/{{ result.max_marks|round(1) }} · Grade {{ result.grade }}</p></div><strong>{{ result.percentage|round(1) }}%</strong></article>{% else %}<p class="empty-state">No published academic results.</p>{% endfor %}
+  </section>
+</section>
+{% endblock %}
+{% block scripts %}
+{% if screen_summary.has_data %}
+<script>
+  const usage = {{ screen_summary|tojson }};
+  const keys = ['social_media', 'gaming', 'educational', 'entertainment', 'productivity', 'other'];
+  const colors = ['#f07b67', '#8d73cf', '#21977d', '#e7aa3e', '#3579e6', '#91a0b2'];
+  const axis = { grid: { color: 'rgba(25, 45, 70, .08)' }, ticks: { color: '#728096' } };
+  new Chart(document.getElementById('teacherUsageChart'), {
+    type: 'bar',
+    data: { labels: usage.daily_labels, datasets: keys.map((key, index) => ({
+      label: key.replace('_', ' '), data: usage.daily_categories[key],
+      backgroundColor: colors[index], borderRadius: 3
+    })) },
+    options: { responsive: true, maintainAspectRatio: false, scales: {
+      x: { ...axis, stacked: true },
+      y: { ...axis, stacked: true, beginAtZero: true, title: { display: true, text: 'Minutes' } }
+    }, plugins: { legend: { position: 'bottom' } } }
+  });
+</script>
+{% endif %}
+{% endblock %}

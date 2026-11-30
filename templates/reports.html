@@ -5,6 +5,25 @@
 <section class="page-wrap content-page"><div class="page-heading"><div><p class="eyebrow">A PERSONAL SNAPSHOT</p><h1>Your learning <em>patterns.</em></h1><p>Seven-day view of what you chose to log and do in EduConnect.</p></div><div><a class="button button-outline" href="{{ url_for('pdf_report') }}"><i class="fa-solid fa-file-pdf"></i> Download PDF</a></div></div>
   <div class="report-note"><i class="fa-solid fa-circle-info"></i><p>Usage reflects synchronized Android summaries and voluntary self-check-ins, not proof that social media use causes changes in academic performance. Only authorized users can see your records.</p></div>
   <div class="report-stat-grid"><article><span class="stat-icon blue"><i class="fa-solid fa-book-open"></i></span><small>ACADEMIC USAGE</small><strong>{{ totals.academic }} <small>min</small></strong><span>last 7 days</span></article><article><span class="stat-icon coral"><i class="fa-solid fa-headphones"></i></span><small>RECREATIONAL USAGE</small><strong>{{ totals.recreational }} <small>min</small></strong><span>last 7 days</span></article><article><span class="stat-icon green"><i class="fa-solid fa-stopwatch"></i></span><small>STUDY TIME LOGGED</small><strong>{{ totals.study_minutes }} <small>min</small></strong><span>self-entered sessions</span></article><article><span class="stat-icon lavender"><i class="fa-solid fa-list-check"></i></span><small>TASKS COMPLETED</small><strong>{{ totals.completed }} <small>/ {{ totals.tasks }}</small></strong><span>due in the last 7 days</span></article></div>
+  <section class="panel screen-time-panel">
+    <div class="panel-heading"><div><p class="eyebrow">SYNCHRONIZED ANDROID DATA</p><h2>Actual device screen time</h2></div><a class="small-link" href="{{ url_for('usage') }}">Tracking permissions <i class="fa-solid fa-arrow-right"></i></a></div>
+    <p class="tracking-status">{{ screen_summary.tracking_status }}{% if screen_summary.last_sync_at %} · Last synced {{ screen_summary.last_sync_at.strftime('%b %d, %Y %H:%M') }}{% endif %}</p>
+    {% if screen_summary.has_data %}
+      <div class="screen-time-metrics">
+        <article><small>TODAY</small><strong>{{ screen_summary.today_total }} min</strong></article>
+        <article><small>YESTERDAY</small><strong>{{ screen_summary.yesterday_total }} min</strong></article>
+        <article><small>7-DAY DAILY AVG.</small><strong>{{ screen_summary.weekly_average }} min</strong><span>{{ screen_summary.weekly_days_observed }} days with data</span></article>
+        <article><small>THIS MONTH AVG.</small><strong>{{ screen_summary.monthly_average }} min</strong><span>{{ screen_summary.monthly_days_observed }} days with data</span></article>
+      </div>
+      <div class="report-chart-grid" style="margin-top:18px">
+        <section class="chart-panel"><div class="panel-heading"><div><p class="eyebrow">DAILY TOTALS</p><h2>Last seven days</h2></div></div><div class="chart-wrap"><canvas id="deviceUsageChart" aria-label="Actual Android app usage by category for the last seven days"></canvas></div></section>
+        <section><h3>App usage, last 30 days</h3>{% if screen_summary.top_apps %}<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Application</th><th>Category</th><th>Minutes</th></tr></thead><tbody>{% for app in screen_summary.top_apps %}<tr><td>{{ app.app_name }}</td><td>{{ app.category|replace('_', ' ')|title }}</td><td>{{ app.minutes }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="empty-state">No app summaries have synced in this period.</p>{% endif %}</section>
+      </div>
+      <div class="screen-time-categories">{% for category, minutes in screen_summary.category_totals.items() %}<span>{{ category|replace('_', ' ')|title }} <strong>{{ minutes }} min</strong></span>{% endfor %}</div>
+    {% else %}
+      <p class="empty-state">No actual Android usage has synchronized yet. Connect the companion app, grant Android Usage Access, and enable tracking consent. No sample usage is displayed.</p>
+    {% endif %}
+  </section>
   <div class="report-lower-grid">
     <section class="panel">
       <div class="panel-heading"><div><p class="eyebrow">PUBLISHED RESULTS</p><h2>Subject performance</h2></div></div>
@@ -23,7 +42,7 @@
       {% endif %}
     </section>
   </div>
-  <div class="report-chart-grid"><section class="panel chart-panel"><div class="panel-heading"><div><p class="eyebrow">MINUTES PER DAY</p><h2>Social media usage</h2></div></div><div class="chart-wrap"><canvas id="usageChart" aria-label="Academic and recreational social media minutes over the last seven days"></canvas></div><div class="chart-legend"><span><i class="legend-dot academic-dot"></i>Academic</span><span><i class="legend-dot recreational-dot"></i>Recreational</span></div></section><section class="panel chart-panel"><div class="panel-heading"><div><p class="eyebrow">MINUTES PER DAY</p><h2>Study time logged</h2></div></div><div class="chart-wrap"><canvas id="studyChart" aria-label="Self-entered study minutes over the last seven days"></canvas></div><p class="chart-caption">Time appears when you enter minutes while completing a planner task.</p></section></div>
+  <div class="report-chart-grid"><section class="panel chart-panel"><div class="panel-heading"><div><p class="eyebrow">MINUTES PER DAY</p><h2>Use by reported purpose</h2></div></div><div class="chart-wrap"><canvas id="usageChart" aria-label="Academic and recreational digital usage over the last seven days"></canvas></div><div class="chart-legend"><span><i class="legend-dot academic-dot"></i>Academic</span><span><i class="legend-dot recreational-dot"></i>Recreational</span></div></section><section class="panel chart-panel"><div class="panel-heading"><div><p class="eyebrow">MINUTES PER DAY</p><h2>Study time logged</h2></div></div><div class="chart-wrap"><canvas id="studyChart" aria-label="Self-entered study minutes over the last seven days"></canvas></div><p class="chart-caption">Time appears when you enter minutes while completing a planner task.</p></section></div>
   <div class="report-lower-grid"><section class="panel chart-panel academic-chart-panel"><div class="panel-heading"><div><p class="eyebrow">PRIVATE TO YOU</p><h2>Your academic records</h2></div></div>{% if records %}<div class="chart-wrap chart-wrap-short"><canvas id="academicChart" aria-label="Your privately entered academic results over time"></canvas></div>{% else %}<p class="empty-state">Optionally add your own result below to compare your personal patterns over time.</p>{% endif %}<form method="post" class="record-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label>Record label<input name="label" maxlength="100" required placeholder="e.g. Biology midterm"></label><label>Result <span class="optional">0–100</span><input name="value" type="number" min="0" max="100" step="0.1" required placeholder="82"></label><label>Date<input name="record_date" type="date" value="{{ today.isoformat() }}" required></label><button class="button button-outline" type="submit"><i class="fa-solid fa-plus"></i> Add private record</button></form></section><section class="panel activity-panel"><div class="panel-heading"><div><p class="eyebrow">COMMUNITY PARTICIPATION</p><h2>Learning together</h2></div></div><div class="activity-measure"><span class="stat-icon blue"><i class="fa-regular fa-comments"></i></span><div><strong>{{ totals.discussion_participation }}</strong><p>questions and replies posted this week</p></div></div><div class="activity-measure"><span class="stat-icon coral"><i class="fa-solid fa-share-nodes"></i></span><div><strong>{{ totals.material_shared }}</strong><p>study resources shared this week</p></div></div><div class="activity-measure"><span class="stat-icon green"><i class="fa-solid fa-cloud-arrow-down"></i></span><div><strong>{{ totals.material_accessed }}</strong><p>resources you accessed this week</p></div></div></section></div>
 </section>
 {% endblock %}
@@ -35,6 +54,23 @@
     { label: 'Academic', data: report.academic, backgroundColor: '#3579e6', borderRadius: 4 },
     { label: 'Recreational', data: report.recreational, backgroundColor: '#f07b67', borderRadius: 4 }
   ] }, options: { responsive: true, maintainAspectRatio: false, scales: { x: axis, y: { ...axis, beginAtZero: true, title: { display: true, text: 'Minutes' } } }, plugins: { legend: { display: false } } } });
+  const deviceUsageCanvas = document.getElementById('deviceUsageChart');
+  if (deviceUsageCanvas) {
+    const categories = [
+      ['social_media', 'Social media', '#f07b67'],
+      ['gaming', 'Gaming', '#8d73cf'],
+      ['educational', 'Educational', '#21977d'],
+      ['entertainment', 'Entertainment', '#e7aa3e'],
+      ['productivity', 'Productivity', '#3579e6'],
+      ['other', 'Other', '#91a0b2']
+    ];
+    new Chart(deviceUsageCanvas, { type: 'bar', data: { labels: report.labels, datasets: categories.map(([key, label, color]) => ({
+      label, data: report.device_categories[key], backgroundColor: color, borderRadius: 3
+    })) }, options: { responsive: true, maintainAspectRatio: false, scales: {
+      x: { ...axis, stacked: true },
+      y: { ...axis, stacked: true, beginAtZero: true, title: { display: true, text: 'Minutes' } }
+    }, plugins: { legend: { position: 'bottom' } } } });
+  }
   new Chart(document.getElementById('studyChart'), { type: 'line', data: { labels: report.labels, datasets: [{ label: 'Study minutes', data: report.study_minutes, borderColor: '#21977d', backgroundColor: 'rgba(33,151,125,.13)', fill: true, tension: .3, pointRadius: 4 }] }, options: { responsive: true, maintainAspectRatio: false, scales: { x: axis, y: { ...axis, beginAtZero: true, title: { display: true, text: 'Minutes' } } }, plugins: { legend: { display: false } } } });
   const academicCanvas = document.getElementById('academicChart');
   if (academicCanvas) new Chart(academicCanvas, { type: 'line', data: { labels: report.academic_labels, datasets: [{ label: 'My result', data: report.academic_values, borderColor: '#6c65bd', backgroundColor: 'rgba(108,101,189,.12)', fill: true, tension: .25, pointRadius: 4 }] }, options: { responsive: true, maintainAspectRatio: false, scales: { x: axis, y: { ...axis, min: 0, max: 100 } }, plugins: { legend: { display: false } } } });

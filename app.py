@@ -17,7 +17,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
-from models import AcademicResult, APIToken, AcademicRecord, Announcement, AppUsageCategory, Assignment, AssignmentSubmission, Attendance, AuditLog, ConsentRecord, Course, Discussion, Enrollment, MaterialAccess, Notification, ParentProfile, ParentStudentRelationship, PasswordResetToken, Quiz, QuizResult, Reply, Report, ScreenTimeLimit, ScreenTimeRecord, StudyGoal, StudyMaterial, StudySession, StudyTask, Subject, TeacherProfile, UsageRecord, User, db, utc_now
+from models import AcademicResult, APIToken, AcademicRecord, Announcement, AppUsageCategory, Assignment, AssignmentSubmission, Attendance, AuditLog, ConsentRecord, Course, Discussion, Enrollment, MaterialAccess, Notification, ParentProfile, ParentStudentRelationship, PasswordResetToken, Quiz, QuizResult, Reply, Report, ScreenTimeDevice, ScreenTimeLimit, ScreenTimeRecord, StudyGoal, StudyMaterial, StudySession, StudyTask, Subject, TeacherProfile, UsageRecord, User, db, utc_now
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -155,6 +155,142 @@ def can_manage_course(course):
 
 def api_token_hash(token):
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def screen_time_summary(student_id, today=None):
+    today = today or date.today()
+    month_start = today.replace(day=1)
+    window_start = today - timedelta(days=29)
+    rows = ScreenTimeRecord.query.filter(
+        ScreenTimeRecord.student_id == student_id,
+        ScreenTimeRecord.recorded_on >= window_start,
+        ScreenTimeRecord.recorded_on <= today,
+    ).all()
+    daily_totals = {}
+    today_categories = {
+        "social_media": 0,
+        "gaming": 0,
+        "educational": 0,
+        "entertainment": 0,
+        "productivity": 0,
+        "other": 0,
+    }
+    daily_category_totals = {}
+    category_totals = dict(today_categories)
+    app_totals = {}
+    observed_week_days = set()
+    observed_month_days = set()
+    for row in rows:
+        day = row.recorded_on
+        daily_totals[day] = daily_totals.get(day, 0) + row.minutes
+        day_categories = daily_category_totals.setdefault(day, {})
+        day_categories[row.category] = day_categories.get(row.category, 0) + row.minutes
+        category_totals[row.category] = category_totals.get(row.category, 0) + row.minutes
+        app_totals[row.package_name] = app_totals.get(row.package_name, {
+            "package_name": row.package_name,
+            "app_name": row.app_name,
+            "minutes": 0,
+            "category": row.category,
+        })
+        app_totals[row.package_name]["minutes"] += row.minutes
+        app_totals[row.package_name]["app_name"] = row.app_name
+        if day == today:
+            today_categories[row.category] = today_categories.get(row.category, 0) + row.minutes
+        if today - timedelta(days=6) <= day <= today:
+            observed_week_days.add(day)
+        if month_start <= day <= today:
+            observed_month_days.add(day)
+
+    week_start = today - timedelta(days=6)
+    weekly_total = sum(minutes for day, minutes in daily_totals.items() if week_start <= day <= today)
+    month_total = sum(minutes for day, minutes in daily_totals.items() if month_start <= day <= today)
+    devices = ScreenTimeDevice.query.filter_by(student_id=student_id).order_by(
+        ScreenTimeDevice.last_sync_at.desc(),
+    ).all()
+    latest_sync = next((device.last_sync_at for device in devices if device.last_sync_at), None)
+    if latest_sync is None and rows:
+        latest_sync = max(row.synced_at for row in rows)
+    consent = ConsentRecord.query.filter_by(
+        student_id=student_id,
+        consent_type="android_usage_tracking",
+        granted=True,
+    ).order_by(ConsentRecord.id.desc()).first()
+    if not consent:
+        tracking_status = "Consent not enabled"
+    elif latest_sync is None:
+        tracking_status = "Consent enabled; waiting for first device sync"
+    elif latest_sync < utc_now() - timedelta(hours=24):
+        tracking_status = "Sync overdue"
+    else:
+        tracking_status = "Receiving Android data"
+    return {
+        "has_data": bool(rows),
+        "tracking_enabled": bool(consent),
+        "tracking_status": tracking_status,
+        "last_sync_at": latest_sync,
+        "today_total": daily_totals.get(today, 0),
+        "yesterday_total": daily_totals.get(today - timedelta(days=1), 0),
+        "weekly_total": weekly_total,
+        "weekly_average": round(weekly_total / len(observed_week_days), 1) if observed_week_days else 0,
+        "weekly_days_observed": len(observed_week_days),
+        "monthly_total": month_total,
+        "monthly_average": round(month_total / len(observed_month_days), 1) if observed_month_days else 0,
+        "monthly_days_observed": len(observed_month_days),
+        "today_categories": today_categories,
+        "category_totals": category_totals,
+        "daily_labels": [(today - timedelta(days=offset)).isoformat() for offset in range(6, -1, -1)],
+        "daily_totals": [
+            daily_totals.get(today - timedelta(days=offset))
+            for offset in range(6, -1, -1)
+        ],
+        "daily_categories": {
+            category: [
+                daily_category_totals.get(today - timedelta(days=offset), {}).get(category)
+                for offset in range(6, -1, -1)
+            ]
+            for category in today_categories
+        },
+        "top_apps": sorted(app_totals.values(), key=lambda item: item["minutes"], reverse=True)[:10],
+        "device_statuses": [
+            {
+                "device_name": device.device_name,
+                "tracking_enabled": device.tracking_enabled,
+                "last_sync_at": device.last_sync_at,
+                "last_sync_status": device.last_sync_status,
+            }
+            for device in devices
+        ],
+    }
+
+
+def can_view_student_screen_time(user, student_id):
+    if user.role == "student":
+        return user.id == student_id
+    if user.role == "parent":
+        linked = ParentStudentRelationship.query.filter_by(
+            parent_id=user.id,
+            student_id=student_id,
+            status="approved",
+        ).first()
+        consent_type = "parent_usage_access"
+    elif user.role == "teacher":
+        profile = TeacherProfile.query.filter_by(user_id=user.id).first()
+        if profile and not profile.verified:
+            return False
+        course_ids = [course.id for course in Course.query.filter_by(teacher_id=user.id).all()]
+        linked = Enrollment.query.filter(
+            Enrollment.user_id == student_id,
+            Enrollment.course_id.in_(course_ids),
+        ).first() if course_ids else None
+        consent_type = "teacher_usage_access"
+    else:
+        return False
+    consent = ConsentRecord.query.filter_by(
+        student_id=student_id,
+        consent_type=consent_type,
+        granted=True,
+    ).first()
+    return bool(linked and consent)
 
 
 def authenticated_api_user():
@@ -338,6 +474,11 @@ def register_routes(app, csrf):
         db.session.add(record)
         if consent_type == "android_usage_tracking" and not granted:
             APIToken.query.filter_by(user_id=user.id).delete()
+            ScreenTimeDevice.query.filter_by(student_id=user.id).update({
+                "tracking_enabled": False,
+                "last_sync_status": "consent_revoked",
+                "updated_at": utc_now(),
+            })
         db.session.commit()
         return jsonify({"consent_type": consent_type, "granted": granted})
 
@@ -356,7 +497,13 @@ def register_routes(app, csrf):
         rows = data.get("usage")
         if not isinstance(rows, list) or len(rows) > 500:
             return jsonify({"error": "usage must be a list containing no more than 500 entries"}), 400
-        allowed_categories = {"educational", "productivity", "social_media", "entertainment", "other"}
+        device_id = str(data.get("device_id", "legacy-android")).strip()
+        device_name = str(data.get("device_name", "Android companion")).strip()
+        if not device_id or len(device_id) > 120 or not device_name or len(device_name) > 120:
+            return jsonify({"error": "Provide a valid device_id and device_name"}), 400
+        allowed_categories = {
+            "educational", "productivity", "social_media", "gaming", "entertainment", "other",
+        }
         saved = 0
         for row in rows:
             if not isinstance(row, dict):
@@ -438,8 +585,75 @@ def register_routes(app, csrf):
         db.session.add(AuditLog(actor_id=user.id, subject_user_id=user.id,
                                 action="android_usage_synced",
                                 details=f"{saved} usage summaries received"))
+        device = ScreenTimeDevice.query.filter_by(
+            student_id=user.id,
+            device_id=device_id,
+        ).first()
+        synced_at = utc_now()
+        if not device:
+            device = ScreenTimeDevice(
+                student_id=user.id,
+                device_id=device_id,
+                device_name=device_name,
+            )
+            db.session.add(device)
+        device.device_name = device_name
+        device.tracking_enabled = True
+        device.last_sync_at = synced_at
+        device.last_sync_status = "synced"
+        device.updated_at = synced_at
         db.session.commit()
-        return jsonify({"saved": saved, "synced_at": utc_now().isoformat()})
+        return jsonify({
+            "saved": saved,
+            "synced_at": synced_at.isoformat(),
+            "device_id": device_id,
+        })
+
+    @csrf.exempt
+    @app.get("/api/screen-time/status")
+    def api_screen_time_status():
+        user = authenticated_api_user()
+        if not user or user.role != "student":
+            return jsonify({"error": "A valid student API token is required"}), 401
+        summary = screen_time_summary(user.id)
+        summary["device_statuses"] = [
+            {
+                **device_status,
+                "last_sync_at": (
+                    device_status["last_sync_at"].isoformat()
+                    if device_status["last_sync_at"] else None
+                ),
+            }
+            for device_status in summary["device_statuses"]
+        ]
+        if summary["last_sync_at"]:
+            summary["last_sync_at"] = summary["last_sync_at"].isoformat()
+        return jsonify(summary)
+
+    @csrf.exempt
+    @app.get("/api/screen-time/report")
+    def api_screen_time_report():
+        user = authenticated_api_user()
+        if not user or user.role not in {"student", "parent", "teacher"}:
+            return jsonify({"error": "A valid student, parent, or teacher API token is required"}), 401
+        student_id = request.args.get("student_id", type=int)
+        if user.role == "student":
+            student_id = user.id if student_id is None else student_id
+        if not student_id or not can_view_student_screen_time(user, student_id):
+            return jsonify({"error": "Screen-time report access is not authorized"}), 403
+        student = db.session.get(User, student_id)
+        if not student or student.role != "student":
+            return jsonify({"error": "Student account was not found"}), 404
+        summary = screen_time_summary(student_id)
+        summary["last_sync_at"] = summary["last_sync_at"].isoformat() if summary["last_sync_at"] else None
+        summary["device_statuses"] = [
+            {
+                **device_status,
+                "last_sync_at": device_status["last_sync_at"].isoformat() if device_status["last_sync_at"] else None,
+            }
+            for device_status in summary["device_statuses"]
+        ]
+        return jsonify({"student_id": student_id, "student_name": student.name, "screen_time": summary})
 
     @app.route("/notifications")
     @login_required
@@ -529,17 +743,17 @@ def register_routes(app, csrf):
         course_ids = [enrollment.course_id for enrollment in current_user.enrollments]
         announcements = Announcement.query.filter(Announcement.course_id.in_(course_ids)).order_by(Announcement.created_at.desc()).limit(4).all() if course_ids else []
         discussions = Discussion.query.filter_by(status="active").order_by(Discussion.created_at.desc()).limit(4).all()
-        usage_total = db.session.query(func.coalesce(func.sum(UsageRecord.minutes), 0)).filter_by(user_id=current_user.id, recorded_on=today).scalar()
-        synced_usage_total = db.session.query(func.coalesce(func.sum(ScreenTimeRecord.minutes), 0)).filter(
-            ScreenTimeRecord.student_id == current_user.id,
-            ScreenTimeRecord.recorded_on == today,
+        usage_total = db.session.query(func.coalesce(func.sum(UsageRecord.minutes), 0)).filter_by(
+            user_id=current_user.id,
+            recorded_on=today,
         ).scalar()
-        usage_total = max(usage_total, synced_usage_total)
+        screen_summary = screen_time_summary(current_user.id, today)
         enrolled_ids = {enrollment.course_id for enrollment in current_user.enrollments}
         pending_links = ParentStudentRelationship.query.filter_by(student_id=current_user.id,
                                                                   status="pending").all()
         return render_template("dashboard.html", tasks=tasks, announcements=announcements,
                        discussions=discussions, today_usage=usage_total,
+                       screen_summary=screen_summary,
                        all_courses=Course.query.order_by(Course.name).all(), enrolled_ids=enrolled_ids,
                        now_date=today.strftime("%A, %B %d"), pending_links=pending_links)
 
@@ -567,6 +781,7 @@ def register_routes(app, csrf):
             ParentStudentRelationship.created_at.desc()).all()
         linked_students = [relationship.student for relationship in relationships if relationship.status == "approved"]
         child_usage = {}
+        child_screen_summary = {}
         child_summaries = {}
         child_academics = {}
         child_attendance = {}
@@ -613,9 +828,9 @@ def register_routes(app, csrf):
                 granted=True,
             ).first()
             if parent_consent:
-                child_usage[relationship.student_id] = ScreenTimeRecord.query.filter_by(
-                    student_id=relationship.student_id).order_by(
-                        ScreenTimeRecord.recorded_on.desc()).limit(7).all()
+                usage_summary = screen_time_summary(relationship.student_id)
+                child_screen_summary[relationship.student_id] = usage_summary
+                child_usage[relationship.student_id] = usage_summary["top_apps"]
             child_summaries[relationship.student_id] = {
                 "study_minutes": study_minutes,
                 "submitted": submitted_count,
@@ -624,6 +839,7 @@ def register_routes(app, csrf):
             }
         return render_template("parent.html", relationships=relationships,
                                linked_students=linked_students, child_usage=child_usage,
+                               child_screen_summary=child_screen_summary,
                                child_summaries=child_summaries,
                                child_academics=child_academics,
                                child_attendance=child_attendance)
@@ -885,6 +1101,13 @@ def register_routes(app, csrf):
                 record.revoked_at = utc_now() if not granted else None
                 record.details = "Consent managed from the EduConnect privacy settings."
                 db.session.add(record)
+                if consent_action == "android_usage_tracking" and not granted:
+                    APIToken.query.filter_by(user_id=current_user.id).delete()
+                    ScreenTimeDevice.query.filter_by(student_id=current_user.id).update({
+                        "tracking_enabled": False,
+                        "last_sync_status": "consent_revoked",
+                        "updated_at": utc_now(),
+                    })
                 db.session.commit()
                 flash("Usage-sharing consent updated.", "success")
                 return redirect(url_for("usage"))
@@ -918,8 +1141,10 @@ def register_routes(app, csrf):
                 student_id=current_user.id,
                 consent_type=consent_type,
             ).order_by(ConsentRecord.id.desc()).first()
+        screen_summary = screen_time_summary(current_user.id)
         return render_template("usage.html", entries=entries, synced_entries=synced_entries,
-                               tracking_consent=consent, consent_types=consent_types)
+                               tracking_consent=consent, consent_types=consent_types,
+                               screen_summary=screen_summary)
 
     @app.route("/reports", methods=["GET", "POST"])
     @role_required("student")
@@ -975,10 +1200,12 @@ def register_routes(app, csrf):
                                                             Discussion.created_at >= week_start).count()
         discussion_participation += Reply.query.filter(Reply.author_id == current_user.id,
                                                         Reply.created_at >= week_start).count()
+        screen_summary = screen_time_summary(current_user.id)
         chart_data = {
             "labels": [day.strftime("%a") for day in daily_usage],
             "academic": [daily_usage[day]["academic"] for day in daily_usage],
             "recreational": [daily_usage[day]["recreational"] for day in daily_usage],
+            "device_categories": screen_summary["daily_categories"],
             "study_minutes": [study_minutes_by_day.get(day, 0) for day in daily_usage],
             "completed": [completion_by_day.get(day, 0) for day in daily_usage],
             "pending": [sum(1 for task in tasks if task.due_date == day and not task.completed) for day in daily_usage],
@@ -987,6 +1214,10 @@ def register_routes(app, csrf):
         }
         totals = {"academic": sum(row["academic"] for row in daily_usage.values()),
                   "recreational": sum(row["recreational"] for row in daily_usage.values()),
+                  "device_today": screen_summary["today_total"],
+                  "device_yesterday": screen_summary["yesterday_total"],
+                  "device_weekly_average": screen_summary["weekly_average"],
+                  "device_monthly_average": screen_summary["monthly_average"],
                   "study_minutes": sum(study_minutes_by_day.values()),
                   "completed": sum(task.completed for task in tasks), "tasks": len(tasks),
                   "material_shared": material_shared, "material_accessed": material_accessed,
@@ -1002,7 +1233,8 @@ def register_routes(app, csrf):
         )
         return render_template("reports.html", chart_data=chart_data, totals=totals,
                                records=records, academic_results=academic_results,
-                               attendance_percentage=attendance_percentage)
+                               attendance_percentage=attendance_percentage,
+                               screen_summary=screen_summary)
 
     @app.get("/reports/pdf")
     @login_required
@@ -1227,6 +1459,7 @@ def register_routes(app, csrf):
                 screen_rows = ScreenTimeRecord.query.filter_by(
                     student_id=student.id).order_by(
                         ScreenTimeRecord.recorded_on.desc()).limit(7).all() if consent else []
+                screen_summary = screen_time_summary(student.id) if consent else None
                 study_minutes = db.session.query(func.coalesce(func.sum(StudySession.minutes), 0)).filter(
                     StudySession.user_id == student.id,
                     StudySession.studied_on >= date.today() - timedelta(days=6),
@@ -1234,6 +1467,7 @@ def register_routes(app, csrf):
                 student_summaries.setdefault(student.id, {
                     "student": student,
                     "screen_rows": screen_rows,
+                    "screen_summary": screen_summary,
                     "study_minutes": study_minutes,
                 })
         course_ids = [course.id for course in courses]
@@ -1250,6 +1484,28 @@ def register_routes(app, csrf):
                                discussions=questions, student_summaries=student_summaries,
                                subjects=subjects, academic_results=academic_results,
                                attendance_rows=attendance_rows)
+
+    @app.get("/teacher/students/<int:student_id>/screen-time")
+    @role_required("teacher")
+    def teacher_student_screen_time(student_id):
+        profile = TeacherProfile.query.filter_by(user_id=current_user.id).first()
+        if profile and not profile.verified:
+            abort(403)
+        student = db.session.get(User, student_id)
+        if not student or student.role != "student":
+            abort(404)
+        if not can_view_student_screen_time(current_user, student_id):
+            abort(403)
+        screen_summary = screen_time_summary(student_id)
+        return render_template(
+            "student_screen_time.html",
+            student=student,
+            screen_summary=screen_summary,
+            academic_results=AcademicResult.query.filter_by(
+                student_id=student_id,
+                published=True,
+            ).join(Subject).order_by(AcademicResult.recorded_at.desc()).all(),
+        )
 
     @app.route("/assignments", methods=["GET", "POST"])
     @login_required

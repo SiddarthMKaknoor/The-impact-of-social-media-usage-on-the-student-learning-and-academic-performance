@@ -22,11 +22,22 @@
         {% if relationship.status == 'approved' %}
           {% set summary = child_summaries.get(relationship.student_id, {}) %}
           <div><small>Last 7 days</small><strong>{{ summary.study_minutes|default(0) }} min studied</strong><strong>{{ summary.submitted|default(0) }}/{{ summary.assignments|default(0) }} assignments submitted</strong>{% if summary.quiz_average is defined and summary.quiz_average is not none %}<strong>Quiz average {{ summary.quiz_average|round(1) }}</strong>{% endif %}</div>
-          {% set usage_rows = child_usage.get(relationship.student_id, []) %}
-          {% if usage_rows %}
-            <div><small>Recent synced usage</small>{% for usage in usage_rows[:3] %}<strong>{{ usage.app_name }} · {{ usage.minutes }} min</strong>{% endfor %}</div>
+          {% set screen = child_screen_summary.get(relationship.student_id) %}
+          {% if screen %}
+            <div><small>Actual Android usage · {{ screen.tracking_status }}</small>
+              {% if screen.last_sync_at %}<strong>Last sync {{ screen.last_sync_at.strftime('%b %d, %H:%M') }}</strong>{% endif %}
+              {% if screen.has_data %}
+                <strong>Today {{ screen.today_total }} min · yesterday {{ screen.yesterday_total }} min</strong>
+                <strong>7-day average {{ screen.weekly_average }} min/day</strong>
+                <strong>This month {{ screen.monthly_total }} min · {{ screen.monthly_average }} min/data day</strong>
+                {% for category, minutes in screen.today_categories.items() %}<strong>{{ category|replace('_', ' ')|title }} today · {{ minutes }} min</strong>{% endfor %}
+                {% for usage in child_usage.get(relationship.student_id, [])[:3] %}<strong>{{ usage.app_name }} · {{ usage.minutes }} min / 30 days</strong>{% endfor %}
+              {% else %}
+                <strong>No device usage has synchronized yet.</strong>
+              {% endif %}
+            </div>
           {% else %}
-            <div><small>Screen-time sharing</small><strong>Consent not granted or no data available</strong></div>
+            <div><small>Screen-time sharing</small><strong>Student consent is not enabled. No usage data is shown.</strong></div>
           {% endif %}
           {% set attendance = child_attendance.get(relationship.student_id, {}) %}
           <div><small>Attendance</small><strong>{% if attendance.percentage is not none %}{{ attendance.percentage|round(1) }}% ({{ attendance.present }}/{{ attendance.total }}){% else %}No records{% endif %}</strong></div>

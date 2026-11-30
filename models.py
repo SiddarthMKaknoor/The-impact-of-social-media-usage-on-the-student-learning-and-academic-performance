@@ -241,6 +241,21 @@ class ScreenTimeRecord(db.Model):
     )
 
 
+class ScreenTimeDevice(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    student_id = db.Column(db.Integer, db.ForeignKey("user.id", ondelete="CASCADE"), nullable=False, index=True)
+    device_id = db.Column(db.String(120), nullable=False)
+    device_name = db.Column(db.String(120), nullable=False, default="Android companion")
+    tracking_enabled = db.Column(db.Boolean, nullable=False, default=True)
+    last_sync_at = db.Column(db.DateTime)
+    last_sync_status = db.Column(db.String(40), nullable=False, default="awaiting_sync")
+    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+    __table_args__ = (
+        db.UniqueConstraint("student_id", "device_id", name="uq_screen_time_student_device"),
+    )
+
+
 class StudyGoal(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     student_id = db.Column(db.Integer, db.ForeignKey("user.id", ondelete="CASCADE"), nullable=False, index=True)

@@ -6,7 +6,7 @@ import tempfile
 from werkzeug.security import generate_password_hash
 
 from app import create_app
-from models import AcademicResult, Announcement, Assignment, AssignmentSubmission, Attendance, ConsentRecord, Course, Discussion, Enrollment, MaterialAccess, Notification, ParentProfile, ParentStudentRelationship, PasswordResetToken, Quiz, QuizResult, Report, ScreenTimeLimit, ScreenTimeRecord, StudyGoal, StudySession, StudyTask, StudyMaterial, Subject, TeacherProfile, UsageRecord, User, db
+from models import AcademicResult, Announcement, Assignment, AssignmentSubmission, Attendance, ConsentRecord, Course, Discussion, Enrollment, MaterialAccess, Notification, ParentProfile, ParentStudentRelationship, PasswordResetToken, Quiz, QuizResult, Report, ScreenTimeDevice, ScreenTimeLimit, ScreenTimeRecord, StudyGoal, StudySession, StudyTask, StudyMaterial, Subject, TeacherProfile, UsageRecord, User, db
 
 
 class EduConnectTestCase(unittest.TestCase):
@@ -112,7 +112,7 @@ class EduConnectTestCase(unittest.TestCase):
         self.register_student()
         response = self.client.get("/reports")
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b"Social media usage", response.data)
+        self.assertIn(b"Actual device screen time", response.data)
         self.assertIn(b"voluntary self-check-ins", response.data)
 
     def test_pdf_upload_and_authorized_download(self):
@@ -273,15 +273,68 @@ class EduConnectTestCase(unittest.TestCase):
         })
         self.assertEqual(consent.status_code, 200)
         synced = self.client.post("/api/screen-time/sync", headers=headers, json={
-            "usage": [{"recorded_on": date.today().isoformat(), "package_name": "com.example.study",
-                       "app_name": "Study App", "category": "educational", "minutes": 45}],
+            "device_id": "test-device-1",
+            "device_name": "Test Android",
+            "usage": [
+                {"recorded_on": date.today().isoformat(), "package_name": "com.example.study",
+                 "app_name": "Study App", "category": "educational", "minutes": 45},
+                {"recorded_on": date.today().isoformat(), "package_name": "com.example.game",
+                 "app_name": "Test Game", "category": "gaming", "minutes": 30},
+            ],
         })
         self.assertEqual(synced.status_code, 200)
+        status = self.client.get("/api/screen-time/status", headers=headers)
+        self.assertEqual(status.status_code, 200)
+        self.assertEqual(status.get_json()["today_total"], 75)
+        self.assertEqual(status.get_json()["today_categories"]["gaming"], 30)
+        report = self.client.get("/api/screen-time/report", headers=headers)
+        self.assertEqual(report.status_code, 200)
+        self.assertEqual(report.get_json()["screen_time"]["top_apps"][0]["minutes"], 45)
+        unauthorized = self.client.get("/api/screen-time/report?student_id=999", headers=headers)
+        self.assertEqual(unauthorized.status_code, 403)
+        dashboard = self.client.get("/dashboard")
+        self.assertIn(b"Screen-time overview", dashboard.data)
+        self.assertIn(b"75 min", dashboard.data)
+        usage_page = self.client.get("/usage")
+        self.assertIn(b"Tracking status", usage_page.data)
         with self.app.app_context():
             self.assertEqual(ConsentRecord.query.count(), 1)
-            record = ScreenTimeRecord.query.one()
-            self.assertEqual(record.minutes, 45)
-            self.assertEqual(record.category, "educational")
+            self.assertEqual(ScreenTimeRecord.query.count(), 2)
+            self.assertEqual(ScreenTimeDevice.query.one().device_name, "Test Android")
+
+    def test_teacher_screen_time_view_requires_assignment_and_student_consent(self):
+        student_id = self.add_user("student@example.test", "student")
+        with self.app.app_context():
+            student = db.session.get(User, student_id)
+            student.student_id = "S-100"
+            teacher_id = self.add_user("teacher@example.test", "teacher")
+            course = Course(name="Biology", code="BIO-201", teacher_id=teacher_id)
+            db.session.add(course)
+            db.session.flush()
+            db.session.add(Enrollment(user_id=student_id, course_id=course.id))
+            db.session.add(ConsentRecord(
+                student_id=student_id,
+                consent_type="teacher_usage_access",
+                granted=True,
+            ))
+            db.session.add(ScreenTimeRecord(
+                student_id=student_id,
+                recorded_on=date.today(),
+                package_name="com.example.reader",
+                app_name="Reader",
+                category="educational",
+                minutes=30,
+            ))
+            db.session.commit()
+
+        self.client.post("/login", data={
+            "email": "teacher@example.test",
+            "password": "AccountPass123",
+        })
+        report = self.client.get(f"/teacher/students/{student_id}/screen-time")
+        self.assertEqual(report.status_code, 200)
+        self.assertIn(b"Reader", report.data)
+        self.assertEqual(self.client.get("/teacher/students/999/screen-time").status_code, 404)
 
     def test_parent_child_link_requires_student_approval(self):
         self.register_student()
@@ -319,6 +372,29 @@ class EduConnectTestCase(unittest.TestCase):
             relationship = db.session.get(ParentStudentRelationship, relationship_id)
             self.assertEqual(relationship.status, "approved")
             self.assertEqual(student_id, relationship.student_id)
+            db.session.add(ConsentRecord(
+                student_id=student_id,
+                consent_type="parent_usage_access",
+                granted=True,
+            ))
+            db.session.add(ScreenTimeRecord(
+                student_id=student_id,
+                recorded_on=date.today(),
+                package_name="com.example.social",
+                app_name="Sample Social App",
+                category="social_media",
+                minutes=20,
+            ))
+            db.session.commit()
+        self.client.post("/logout")
+        self.client.post("/login", data={
+            "email": "parent@example.test",
+            "password": "ParentPass123",
+        })
+        parent_dashboard = self.client.get("/parent")
+        self.assertEqual(parent_dashboard.status_code, 200)
+        self.assertIn(b"Today 20 min", parent_dashboard.data)
+        self.assertIn(b"Sample Social App", parent_dashboard.data)
 
     def test_registration_role_tabs_show_distinct_forms_and_buttons(self):
         expected = {
